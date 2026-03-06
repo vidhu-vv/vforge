@@ -7,6 +7,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
@@ -21,6 +22,47 @@ var db *sql.DB
 type AnalysisReq struct {
 	URL   string `json:"url"`
 	Count int    `json:"count"`
+}
+
+func engine() {
+	fmt.Println("Starting Background Engine")
+	for {
+		var job_id, target_url string
+		var count int
+
+		query := "SELECT id, target_url, ping_count FROM jobs WHERE status = 'PENDING' LIMIT 1"
+		err := db.QueryRow(query).Scan(&job_id, &target_url, &count)
+
+		if err != nil {
+			if err == sql.ErrNoRows {
+				time.Sleep(2 * time.Second)
+				continue
+			}
+			log.Println("Database error: ", err)
+			time.Sleep(2 * time.Second)
+			continue
+		}
+
+		fmt.Printf("Engine picked up Job %s with url %s , pinging %d times\n", job_id, target_url, count)
+		update := "UPDATE jobs SET status = 'PROCESSING' WHERE id = ?"
+		_, err = db.Exec(update, job_id)
+		if err != nil {
+			log.Panicln("ERROR Updating status: ", err)
+			return
+		}
+
+		time.Sleep(3 * time.Second)
+
+		finished := "UPDATE jobs SET status = 'FINISHED' WHERE id = ?"
+		_, err = db.Exec(finished, job_id)
+		if err != nil {
+			log.Panicln("ERROR Updating status: ", err)
+			return
+		}
+
+		fmt.Println("Finished Job!")
+
+	}
 }
 
 func main() {
@@ -45,6 +87,8 @@ func main() {
 	if err != nil {
 		log.Fatalf("Database is unreachable: %s", err)
 	}
+
+	go engine()
 
 	fmt.Println("Successfully connected to DB")
 
